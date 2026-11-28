@@ -5,7 +5,7 @@ import Link from "next/link";
 import { RefreshCw, RotateCcw } from "lucide-react";
 import { INDUSTRIES } from "@/studio/palettes";
 import { buildDesign, planDesigns } from "@/studio/planner";
-import { clearSaved, loadSaved, save } from "@/studio/store";
+import { autoSave, clearSaved, getSaveStatus, loadSaved, subscribeSaveStatus, type SaveStatus } from "@/studio/store";
 import { TEMPLATES } from "@/studio/templates";
 import { cardSize, emptyInfo, type CardInfo, type Design, type Orientation, type SideKey } from "@/studio/types";
 import { cn } from "@/lib/utils";
@@ -17,6 +17,12 @@ import { useStudioFonts } from "./useStudioFonts";
 import { fontNeeds } from "@/studio/fonts";
 
 const STEPS = ["정보 입력", "시안 선택", "편집", "검사 · 내려받기"];
+
+const SAVE_LABEL: Record<SaveStatus, string> = {
+  saved: "이 브라우저에 자동 저장",
+  "without-images": "로고·사진은 용량 때문에 저장되지 않았어요",
+  failed: "이 브라우저에 저장할 수 없어요",
+};
 
 /** 정보 입력 중에 보여줄 미리보기: 업종에 가장 잘 맞는 템플릿 */
 function previewDesign(info: CardInfo): Design {
@@ -57,11 +63,11 @@ function Studio() {
   const [focus, setFocus] = useState<{ side: SideKey; id: string } | null>(null);
   const [paper, setPaper] = useState<string | undefined>(saved?.paper);
 
-  // 자동 저장. 이미지 때문에 용량을 넘으면 이미지를 빼고 저장한다
+  // 자동 저장. 이미지 때문에 용량을 넘으면 이미지를 빼고 저장하고, 그 결과를 상단에 알린다
   useEffect(() => {
-    const v = { info, step, seed, design, paper };
-    if (!save(v)) save({ ...v, info: { ...info, logo: null, photo: null } });
+    autoSave({ info, step, seed, design, paper });
   }, [info, step, seed, design, paper]);
+  const saveStatus = useSyncExternalStore(subscribeSaveStatus, getSaveStatus, () => "saved" as const);
 
   // 시안 4종 (정보나 시드가 바뀌면 다시 만든다)
   useEffect(() => {
@@ -107,8 +113,8 @@ function Studio() {
           <p className="text-xs font-bold tracking-[0.2em] text-brand">CARD STUDIO <span className="ml-1 rounded bg-accent px-1.5 py-0.5 tracking-normal text-ink">시연</span></p>
           <h1 className="text-[28px] font-extrabold tracking-tight">정보만 넣으면 인쇄용 명함 파일까지</h1>
         </div>
-        <div className="flex items-center gap-3 text-xs text-mute">
-          <span>이 브라우저에 자동 저장</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-mute">
+          <span role="status" className={cn(saveStatus !== "saved" && "font-semibold text-[#8a5a06]")}>{SAVE_LABEL[saveStatus]}</span>
           <Link href="/studio/gallery" className="underline hover:text-brand">템플릿 {TEMPLATES.length}종 보기</Link>
           <button type="button" onClick={reset} className="flex items-center gap-1 underline hover:text-danger"><RotateCcw size={12} /> 처음부터</button>
         </div>

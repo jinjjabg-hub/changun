@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { placeOrder, useCartLines, type OrderCustomer } from "@/lib/cart";
+import { useRouter, useSearchParams } from "next/navigation";
+import { placeOrder, STORAGE_ERROR, useCartLines, type LineSource, type OrderCustomer } from "@/lib/cart";
 import { shippingFor, vatOf } from "@/lib/pricing";
 import { won } from "@/lib/format";
 import { SampleBadge } from "@/components/site/SampleBadge";
@@ -30,13 +30,16 @@ const formatPhone = (v: string) => {
 
 export function CheckoutForm() {
   const router = useRouter();
-  const { lines, ready } = useCartLines();
+  // '바로 주문'으로 왔으면 그 1건만 주문하고 장바구니는 건드리지 않는다
+  const source: LineSource = useSearchParams().get("mode") === "buynow" ? "buynow" : "cart";
+  const { lines, ready } = useCartLines(source);
   const [c, setC] = useState<OrderCustomer>({
     name: "", phone: "", email: "", zip: "", address: "", addressDetail: "", memo: "",
     delivery: "parcel", fileMode: "upload-later",
   });
   const [agree, setAgree] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saveFailed, setSaveFailed] = useState(false);
 
   if (!ready) return <div className="h-64 animate-pulse rounded-2xl bg-surface" />;
   if (lines.length === 0) {
@@ -75,8 +78,9 @@ export function CheckoutForm() {
       document.querySelector<HTMLElement>("[role=alert]")?.scrollIntoView({ block: "center", behavior: "smooth" });
       return;
     }
-    const order = placeOrder(c, lines, { supply, vat, shipping, grand });
-    router.push(`/order-complete?no=${order.no}`);
+    const order = placeOrder(c, lines, { supply, vat, shipping, grand }, source);
+    setSaveFailed(!order);
+    if (order) router.push(`/order-complete?no=${order.no}`);
   };
 
   return (
@@ -150,6 +154,7 @@ export function CheckoutForm() {
             <span className="font-bold">최종 금액</span><span className="text-2xl font-extrabold text-brand-dark">{won(grand)}</span>
           </div>
           <button type="submit" className="mt-5 h-12 w-full rounded-xl bg-brand font-bold text-white hover:bg-brand-dark">주문서 제출하기</button>
+          {saveFailed && <p role="alert" className="mt-2 text-sm font-semibold text-danger">{STORAGE_ERROR}</p>}
           <p className="mt-2 text-[11px] text-mute">결제 단계는 데모에서 제외되어 있어요.</p>
         </div>
       </aside>

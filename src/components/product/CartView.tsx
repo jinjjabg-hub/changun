@@ -4,7 +4,7 @@ import { useNow } from "@/hooks/useNow";
 import Link from "next/link";
 import { Trash2 } from "lucide-react";
 import { getProduct, SHIPPING } from "@/data/catalog";
-import { removeFromCart, selectionHref, useCartLines } from "@/lib/cart";
+import { editHref, removeFromCart, useCartLines } from "@/lib/cart";
 import { shippingFor, shipDate, vatOf } from "@/lib/pricing";
 import { formatShipDate, won } from "@/lib/format";
 import { ProductArt } from "@/components/site/ProductArt";
@@ -55,7 +55,7 @@ export function CartView() {
                 <div className="mt-3 flex flex-wrap items-end justify-between gap-2">
                   <p className="text-xs text-mute">
                     {now ? `${formatShipDate(shipDate(now, l.leadDays))} 출고 예정` : ""}
-                    <Link href={selectionHref(l.slug, l.selection)} className="ml-3 text-brand underline">옵션 수정</Link>
+                    <Link href={editHref(l)} className="ml-3 text-brand underline">옵션 수정</Link>
                   </p>
                   <p className="text-xl font-extrabold text-brand-dark">{won(l.total)}</p>
                 </div>

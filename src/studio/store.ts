@@ -33,6 +33,35 @@ export function save(v: Saved): boolean {
   }
 }
 
+/* ── 자동 저장과 그 결과 (화면 상단에 알린다) ── */
+
+/** saved: 전부 저장 · without-images: 용량 때문에 로고·사진만 빼고 저장 · failed: 저장하지 못함 */
+export type SaveStatus = "saved" | "without-images" | "failed";
+
+let saveStatus: SaveStatus = "saved";
+const statusListeners = new Set<() => void>();
+
+/** 자동 저장. 이미지 때문에 용량을 넘으면 로고·사진을 빼고 다시 저장한다. */
+export function autoSave(v: Saved) {
+  let next: SaveStatus = "saved";
+  if (!save(v)) {
+    const images = !!(v.info.logo || v.info.photo);
+    next = images && save({ ...v, info: { ...v.info, logo: null, photo: null } }) ? "without-images" : "failed";
+  }
+  if (next === saveStatus) return;
+  saveStatus = next;
+  statusListeners.forEach((l) => l());
+}
+
+export function subscribeSaveStatus(cb: () => void) {
+  statusListeners.add(cb);
+  return () => {
+    statusListeners.delete(cb);
+  };
+}
+
+export const getSaveStatus = () => saveStatus;
+
 export function clearSaved() {
   try {
     window.localStorage.removeItem(KEY);

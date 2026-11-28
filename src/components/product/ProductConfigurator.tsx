@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useHydrated } from "@/hooks/useHydrated";
 import { useNow } from "@/hooks/useNow";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -24,7 +25,7 @@ import {
   type DesignSelection,
   type Selection,
 } from "@/lib/pricing";
-import { addToCart } from "@/lib/cart";
+import { addToCart, BUYNOW_CHECKOUT, readCart, setBuyNow, STORAGE_ERROR, updateCartEntry } from "@/lib/cart";
 import { formatShipDate, num, won } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { SampleBadge } from "@/components/site/SampleBadge";
@@ -155,15 +156,53 @@ function initialSelection(p: Product, sp: URLSearchParams): Selection {
   }).selection;
 }
 
-export function ProductConfigurator({ product: p }: { product: Product }) {
-  const router = useRouter();
+interface Start {
+  selection: Selection;
+  notices: string[];
+  artwork: Artwork | null;
+  /** 고치는 중인 장바구니 항목 id (null 이면 일반 담기) */
+  editing: string | null;
+}
+
+/** 장바구니 '옵션 수정'(?edit=항목 id)이면 그 항목의 선택값(디자인 의뢰·건수 포함)과 첨부로, 아니면 주소의 옵션으로 시작한다. */
+function startState(p: Product, sp: URLSearchParams): Start {
+  const id = sp.get("edit");
+  const entry = id ? readCart().find((e) => e.id === id && e.slug === p.slug) : undefined;
+  if (!entry) return { selection: initialSelection(p, sp), notices: [], artwork: null, editing: null };
+  // 담은 뒤 옵션표가 바뀌었을 수 있으니 장바구니와 같은 방식으로 보정하고, 바뀐 점은 안내한다
+  const { selection, notices } = normalize(p, entry.selection);
+  return { selection, notices, artwork: entry.artwork ?? null, editing: entry.id };
+}
+
+export function ProductConfigurator({ product }: { product: Product }) {
   const sp = useSearchParams();
-  const [sel, setSel] = useState<Selection>(() => initialSelection(p, new URLSearchParams(sp.toString())));
-  const [notices, setNotices] = useState<string[]>([]);
+  const edit = sp.get("edit");
+  const hydrated = useHydrated();
+  // 고칠 항목은 이 브라우저 저장소에만 있으므로 그때는 브라우저에서만 그린다 (서버 HTML과 첫 화면이 어긋나지 않게)
+  if (edit && !hydrated) return <div className="h-[600px] animate-pulse rounded-2xl bg-surface" />;
+  // 같은 주소에서 ?edit 만 바뀌는 이동이어도 처음 상태부터 다시 잡는다
+  return <Configurator key={edit ?? ""} product={product} search={sp.toString()} />;
+}
+
+function Configurator({ product: p, search }: { product: Product; search: string }) {
+  const router = useRouter();
+  const [start] = useState(() => startState(p, new URLSearchParams(search)));
+  const [sel, setSel] = useState<Selection>(start.selection);
+  const [notices, setNotices] = useState<string[]>(start.notices);
   const now = useNow();
-  const [added, setAdded] = useState(false);
-  const [artwork, setArtwork] = useState<Artwork | null>(null);
+  const [artwork, setArtwork] = useState<Artwork | null>(start.artwork);
   const [allPapers, setAllPapers] = useState(false);
+  // 방금 담은 구성. 옵션이나 첨부를 바꾸기 전까지는 같은 구성을 또 담지 않는다 (연속 클릭으로 2건 담기는 것 방지)
+  const [lastAdded, setLastAdded] = useState<{ sel: Selection; artwork: Artwork | null } | null>(null);
+  const added = lastAdded !== null && lastAdded.sel === sel && lastAdded.artwork === artwork;
+  /** 장바구니·주문서로 넘어가는 중 */
+  const [leaving, setLeaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  // 화면이 바뀌기 전, 같은 순간에 연달아 들어온 클릭을 막는다. 담은 결과가 화면에 반영되면 푼다.
+  const busy = useRef(false);
+  useEffect(() => {
+    busy.current = false;
+  }, [lastAdded]);
 
   const price = useMemo(() => calculate(p, sel), [p, sel]);
   const paper = p.papers.find((x) => x.id === sel.paper)!;
@@ -176,7 +215,6 @@ export function ProductConfigurator({ product: p }: { product: Product }) {
     const { selection, notices: n } = normalize(p, { ...sel, ...patch });
     setSel(selection);
     setNotices(n);
-    setAdded(false);
   };
 
   const onToggle = (id: string) => {
@@ -184,18 +222,32 @@ export function ProductConfigurator({ product: p }: { product: Product }) {
     const names = removed.map((r) => p.finishes.find((f) => f.id === r)?.name).filter(Boolean);
     setSel(selection);
     setNotices(names.length ? [`‘${p.finishes.find((f) => f.id === id)?.name}’ 선택으로 ${names.map((n) => `‘${n}’`).join(", ")} 가공이 해제되었어요`] : []);
-    setAdded(false);
   };
 
-  const submit = (goCheckout: boolean) => {
-    addToCart(p.slug, sel, artwork ?? undefined);
-    if (goCheckout) router.push("/checkout");
-    else setAdded(true);
+  /** 담기(수정 중이면 변경 사항 저장) 또는 바로 주문 */
+  const submit = (buyNow: boolean) => {
+    if (busy.current) return;
+    busy.current = true;
+    const art = artwork ?? undefined;
+    const editing = start.editing;
+    let ok: boolean;
+    if (buyNow) ok = setBuyNow(p.slug, sel, art);
+    // 고치던 항목이 그새 지워졌으면(다른 탭 등) 새로 담는다
+    else if (editing && readCart().some((e) => e.id === editing)) ok = updateCartEntry(editing, sel, art);
+    else ok = addToCart(p.slug, sel, art) !== null;
+    setSaveFailed(!ok);
+    if (!ok) {
+      busy.current = false;
+      return;
+    }
+    if (buyNow || editing) {
+      setLeaving(true);
+      router.push(buyNow ? BUYNOW_CHECKOUT : "/cart");
+    } else setLastAdded({ sel, artwork });
   };
 
   const applyArtwork = (a: Artwork) => {
     setArtwork(a);
-    setAdded(false);
     const fid = p.cutlineFinish;
     const f = p.finishes.find((x) => x.id === fid);
     if (!f || sel.finishes.includes(f.id)) return setNotices([]);
@@ -217,7 +269,7 @@ export function ProductConfigurator({ product: p }: { product: Product }) {
             scale={p.printFile.scale}
             productName={p.name}
             applied={artwork}
-            onApply={(a) => { setArtwork(a); setAdded(false); }}
+            onApply={setArtwork}
             onClear={() => setArtwork(null)}
           />
         )}
@@ -481,14 +533,20 @@ export function ProductConfigurator({ product: p }: { product: Product }) {
             </div>
 
             <div className="mt-4 grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => submit(false)} className="flex h-12 items-center justify-center gap-1.5 rounded-xl border-2 border-brand text-[15px] font-bold text-brand hover:bg-brand-soft">
-                <ShoppingCart size={17} /> 장바구니
+              <button type="button" disabled={leaving || added} onClick={() => submit(false)} className="flex h-12 items-center justify-center gap-1.5 rounded-xl border-2 border-brand text-[15px] font-bold text-brand enabled:hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50">
+                <ShoppingCart size={17} /> {start.editing ? "변경 사항 저장" : "장바구니"}
               </button>
-              <button type="button" onClick={() => submit(true)} className="h-12 rounded-xl bg-brand text-[15px] font-bold text-white hover:bg-brand-dark">
+              <button type="button" disabled={leaving} onClick={() => submit(true)} className="h-12 rounded-xl bg-brand text-[15px] font-bold text-white enabled:hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50">
                 바로 주문
               </button>
             </div>
-            {added && (
+            {saveFailed && (
+              <p role="alert" className="cw-fade-up mt-3 flex gap-2 rounded-lg bg-danger/10 px-3 py-2 text-sm font-semibold text-danger">
+                <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                {STORAGE_ERROR}
+              </p>
+            )}
+            {added && !saveFailed && (
               <p role="status" className="cw-fade-up mt-3 flex items-center justify-between rounded-lg bg-brand-soft px-3 py-2 text-sm font-semibold text-brand-dark">
                 장바구니에 담았어요
                 <Link href="/cart" className="underline">보러가기</Link>
