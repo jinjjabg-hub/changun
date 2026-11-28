@@ -10,8 +10,10 @@ import { DEFAULT_FEEL, MaterialChip, MaterialPreview, Surface, thickness } from 
 import { cn } from "@/lib/utils";
 import { CardSvg } from "./CardSvg";
 
+/** 스튜디오 디자인을 주문하는 창운 명함 상품 */
+export const CARD_SLUG = "business-card";
 /** 창운 명함 상품의 용지 목록을 그대로 쓴다 (주문 페이지와 같은 이름·재질) */
-export const CARD_PAPERS: Paper[] = getProduct("business-card")?.papers ?? [];
+export const CARD_PAPERS: Paper[] = getProduct(CARD_SLUG)?.papers ?? [];
 export const paperById = (id: string | undefined) => CARD_PAPERS.find((p) => p.id === id) ?? CARD_PAPERS[0];
 
 /**
@@ -98,13 +100,14 @@ export function PaperCompare({ paper }: { paper: Paper }) {
 
 export function PaperSummary({ paper, double }: { paper: Paper; double: boolean }) {
   const f = paper.feel ?? DEFAULT_FEEL;
-  const href = `/products/business-card/?paper=${paper.id}&side=${double ? "double" : "single"}&qty=200`;
+  const href = `/products/${CARD_SLUG}/?paper=${paper.id}&side=${double ? "double" : "single"}&qty=200`;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-mute">
       <span className="font-bold text-ink">{paper.name}</span>
       <span>{["무광", "반광", "유광"][f.gloss]} · {["아주 매끈", "매끈", "결이 있음", "거침"][f.rough]} · 두께 {thickness(paper)}/5</span>
       {f.tags?.map((t) => <span key={t} className="rounded-full bg-surface px-2 py-0.5 font-semibold text-ink">{t}</span>)}
-      <Link href={href} className="ml-auto font-bold text-brand underline">이 용지로 인쇄 주문 보기 →</Link>
+      {/* 디자인은 따라가지 않는다. 디자인째 주문하는 길은 내려받기 패널의 '이 디자인으로 주문하기' */}
+      <Link href={href} className="ml-auto font-bold text-brand underline">디자인 없이 용지만 보기 →</Link>
     </div>
   );
 }

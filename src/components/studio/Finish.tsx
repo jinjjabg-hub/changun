@@ -1,27 +1,74 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, CheckCircle2, FileDown, XCircle } from "lucide-react";
-import { designToPdf, downloadBytes, downloadText, sideToSvg } from "@/studio/exporters";
+import { useRouter } from "next/navigation";
+import { AlertTriangle, CheckCircle2, FileDown, ShoppingCart, XCircle } from "lucide-react";
+import { getProduct } from "@/data/catalog";
+import { addToCart, readCart } from "@/lib/cart";
+import { normalize } from "@/lib/pricing";
+import { designToPdf, downloadBytes, downloadText, sideToPng, sideToSvg } from "@/studio/exporters";
 import type { FontSet } from "@/studio/fonts";
+import { boxOf } from "@/studio/geometry";
 import { preflight, summarize, type Check } from "@/studio/preflight";
 import { CARD, cardSize, type CardInfo, type Design, type SideKey } from "@/studio/types";
 import { cn } from "@/lib/utils";
 import { CardSvg } from "./CardSvg";
-import { CardOnPaper, PaperCompare, PaperPicker, PaperSummary, paperById } from "./PaperPicker";
+import { CARD_SLUG, CardOnPaper, PaperCompare, PaperPicker, PaperSummary, paperById } from "./PaperPicker";
 
 const ICON = { pass: CheckCircle2, warn: AlertTriangle, fail: XCircle } as const;
 const TONE = { pass: "text-brand", warn: "text-[#8a5a06]", fail: "text-danger" } as const;
 
+/** 스튜디오에서 바로 주문할 때의 수량 */
+const ORDER_QTY = 200;
+/** 장바구니 미리보기 폭 (px) */
+const THUMB_W = 160;
+
 export function Finish({ design, info, fonts, paperId, onPaper, onFix }: { design: Design; info: CardInfo; fonts: FontSet | null; paperId: string | undefined; onPaper: (id: string) => void; onFix: (t: NonNullable<Check["target"]>) => void }) {
+  const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [view, setView] = useState<"paper" | "trim">("paper");
   const paper = paperById(paperId);
-  const hasBack = design.back.elements.length > 0;
+  // 뒷면에 실제로 보이는 요소가 있을 때만 양면 (비워 둔 정보에 연결된 글자처럼 숨은 요소는 세지 않는다)
+  const hasBack = design.back.elements.some((el) => boxOf(el, info, fonts) !== null);
   const [error, setError] = useState<string | null>(null);
   const checks = preflight(design, info, fonts, paper);
   const sum = summarize(checks);
   const blocked = sum.fail > 0 || !fonts;
+
+  // 주문 사양: 고른 용지 · 단면/양면 · 200매. 스튜디오 명함은 90×50mm 규격이다 (세로형은 같은 크기를 세운 것)
+  const product = getProduct(CARD_SLUG);
+  const selection = product
+    ? normalize(product, {
+        paper: paper.id,
+        size: product.sizes.find((s) => s.w === CARD.w && s.h === CARD.h)?.id ?? product.sizes[0].id,
+        side: hasBack ? "double" : "single",
+        qty: ORDER_QTY,
+        sets: 1,
+        finishes: [],
+      }).selection
+    : null;
+  const sideName = product?.sides?.find((s) => s.id === selection?.side)?.name;
+
+  const orderDesign = async () => {
+    if (blocked || busy || !fonts || !selection) return;
+    setBusy("order");
+    setError(null);
+    try {
+      const thumb = await sideToPng(design.front, info, fonts, THUMB_W, cardSize(design.orientation));
+      const id = addToCart(CARD_SLUG, selection, { name: "CARD STUDIO 디자인", thumb, label: `CARD STUDIO 디자인 · ${design.templateName} · ${paper.name}` });
+      // 저장 공간이 모자라면 장바구니 저장이 조용히 실패하므로, 실제로 담겼는지 확인한다
+      if (!readCart().some((e) => e.id === id)) {
+        setError("브라우저 저장 공간이 부족해 장바구니에 담지 못했어요.");
+        setBusy(null);
+        return;
+      }
+      // 이동이 끝날 때까지 버튼을 잠가 두어 두 번 담기지 않게 한다
+      router.push("/cart");
+    } catch {
+      setError("주문할 디자인을 준비하지 못했어요. 잠시 후 다시 시도해 주세요.");
+      setBusy(null);
+    }
+  };
   // 파일 이름은 영문·숫자만 쓴다 (브라우저와 인쇄소 시스템에서 한글 이름이 깨지는 경우가 있다)
   const base = "namecard";
 
@@ -75,7 +122,7 @@ export function Finish({ design, info, fonts, paperId, onPaper, onFix }: { desig
         <h2 className="mb-2 mt-8 text-lg font-extrabold">인쇄 규격 자동 검사</h2>
         <p className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-sm">
           <span className="font-bold text-danger">실패 {sum.fail}</span><span className="font-bold text-[#8a5a06]">경고 {sum.warn}</span><span className="font-bold text-brand">통과 {sum.pass}</span>
-          <span className="text-mute">{sum.fail ? "실패 항목을 고쳐야 내려받을 수 있어요." : sum.warn ? "경고는 확인만 하고 내려받을 수 있어요." : "모든 항목을 통과했어요."}</span>
+          <span className="text-mute">{sum.fail ? "실패 항목을 고쳐야 주문하거나 내려받을 수 있어요." : sum.warn ? "경고는 확인만 하고 주문하거나 내려받을 수 있어요." : "모든 항목을 통과했어요."}</span>
         </p>
         <ul className="divide-y divide-line rounded-2xl border border-line">
           {order.flatMap((lv) => checks.filter((c) => c.level === lv)).map((c) => {
@@ -93,7 +140,16 @@ export function Finish({ design, info, fonts, paperId, onPaper, onFix }: { desig
 
       <aside className="lg:sticky lg:top-[150px] lg:self-start">
         <div className="rounded-2xl border-2 border-brand p-5">
-          <p className="font-extrabold">파일 내려받기</p>
+          <p className="font-extrabold">인쇄 주문</p>
+          <p className="mt-1 text-xs text-mute">{paper.name}{sideName && ` · ${sideName}`} · {ORDER_QTY}매로 장바구니에 담아요</p>
+          <button type="button" disabled={blocked || !!busy || !selection} onClick={orderDesign} className={cn(btn, "mt-3 h-12 w-full rounded-xl bg-brand text-[15px] text-white hover:bg-brand-dark")}>
+            <ShoppingCart size={17} /> {busy === "order" ? "장바구니에 담는 중…" : "이 디자인으로 주문하기"}
+          </button>
+          {!fonts && <p className="mt-3 text-xs text-[#8a5a06]">글꼴 파일을 불러오는 중이에요. 잠시만 기다려 주세요.</p>}
+          {sum.fail > 0 && <p className="mt-3 text-xs text-danger">실패 항목 {sum.fail}개를 고치면 주문하거나 내려받을 수 있어요.</p>}
+          {error && <p role="alert" className="mt-3 text-xs text-danger">{error}</p>}
+
+          <p className="mt-5 border-t border-line pt-4 font-extrabold">파일 내려받기</p>
           <p className="mt-1 text-xs text-mute">재단 {cardSize(design.orientation).w}×{cardSize(design.orientation).h}mm · 도련 {CARD.bleed}mm · 벡터 · 용지 {paper.name}</p>
 
           <p className="mb-1.5 mt-4 text-xs font-bold text-mute">인쇄용 PDF (글자 윤곽선 · CMYK 값 · 재단선 표시)</p>
@@ -113,9 +169,6 @@ export function Finish({ design, info, fonts, paperId, onPaper, onFix }: { desig
             <button type="button" disabled={blocked || !!busy} onClick={() => svg("back", true)} className={cn(btn, "border-2 border-line hover:border-brand/50")}>SVG 뒷면</button>
           </div>
 
-          {!fonts && <p className="mt-3 text-xs text-[#8a5a06]">글꼴 파일을 불러오는 중이에요. 잠시만 기다려 주세요.</p>}
-          {sum.fail > 0 && <p className="mt-3 text-xs text-danger">실패 항목 {sum.fail}개를 고치면 내려받을 수 있어요.</p>}
-          {error && <p role="alert" className="mt-3 text-xs text-danger">{error}</p>}
           <ul className="mt-4 list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-mute">
             <li>PDF와 SVG는 일러스트레이터에서 열 수 있어요. 정식 .ai 파일은 아직 만들지 않습니다.</li>
             <li>CMYK 값은 화면색을 계산식으로 바꾼 것이라, 실물 샘플 인쇄로 색을 꼭 확인해 주세요.</li>

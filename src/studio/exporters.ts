@@ -1,4 +1,4 @@
-import { loadImage } from "@/lib/imageFile";
+import { loadImage, svgUrl } from "@/lib/imageFile";
 import { downloadBytes } from "@/lib/printPdf";
 import { familyOf, fontNeeds, loadFonts, type FontSet } from "./fonts";
 import { layoutText } from "./geometry";
@@ -103,6 +103,24 @@ export async function sideToSvg(side: Side, info: CardInfo, _fonts: FontSet, out
     }
   }
   return `${svgOpen(CARD)}${body}</svg>\n`;
+}
+
+/**
+ * 한 면을 작은 PNG(data URL)로 굽는다. 장바구니 미리보기용.
+ * 윤곽선 SVG를 그대로 그려 화면·PDF와 글자 모양이 같고, 도련은 잘라 실제 명함 크기(재단선 안쪽)만 담는다.
+ */
+export async function sideToPng(side: Side, info: CardInfo, fonts: FontSet, width: number, CARD: CardSize = cardSize("landscape")): Promise<string> {
+  const im = await loadImage(svgUrl(await sideToSvg(side, info, fonts, true, CARD)));
+  // 안에 넣은 로고·사진까지 풀린 뒤에 그린다 (지원하지 않는 브라우저는 그냥 진행)
+  await im.decode().catch(() => {});
+  const c = document.createElement("canvas");
+  c.width = width;
+  c.height = Math.round((width * CARD.h) / CARD.w);
+  const kx = c.width / CARD.w;
+  const ky = c.height / CARD.h;
+  // SVG는 도련까지 그려져 있으므로 도련만큼 밀어서 그리고, 캔버스 밖으로 나간 부분은 버린다
+  c.getContext("2d")!.drawImage(im, -CARD.bleed * kx, -CARD.bleed * ky, (CARD.w + CARD.bleed * 2) * kx, (CARD.h + CARD.bleed * 2) * ky);
+  return c.toDataURL("image/png");
 }
 
 /* ───────────────────────── PDF ───────────────────────── */
