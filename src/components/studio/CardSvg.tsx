@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { cssFamily, type FontSet } from "@/studio/fonts";
 import { boxOf, layoutText } from "@/studio/geometry";
 import { qrPath } from "@/studio/qr";
@@ -21,7 +22,8 @@ interface Props {
   size?: CardSize;
 }
 
-function Element({ el, info, fonts }: { el: El; info: CardInfo; fonts: FontSet | null }) {
+/** uid: 이 그림(CardSvg)만의 접두어. SVG 안의 id 는 문서 전체에서 하나여야 하므로 모든 id 앞에 붙인다 */
+function Element({ el, info, fonts, uid }: { el: El; info: CardInfo; fonts: FontSet | null; uid: string }) {
   switch (el.type) {
     case "text": {
       const t = layoutText(el, info, fonts);
@@ -51,7 +53,8 @@ function Element({ el, info, fonts }: { el: El; info: CardInfo; fonts: FontSet |
     case "image": {
       const a = info[el.bind];
       if (!a) return null;
-      const clip = `clip-${el.id}`;
+      // el.id 는 템플릿과 상관없이 매겨져(b-logo-2 등) 시안끼리 겹친다. 편집기 선택·인쇄 검사에 쓰이므로 el.id 는 그대로 두고 접두어로 구분한다
+      const clip = `${uid}-clip-${el.id}`;
       return (
         <>
           <clipPath id={clip}>
@@ -71,6 +74,8 @@ function Element({ el, info, fonts }: { el: El; info: CardInfo; fonts: FontSet |
 }
 
 export function CardSvg({ side, info, fonts, guides, selectedId, onElementPointerDown, onBackgroundPointerDown, className, svgRef, watermark, size = CARD }: Props) {
+  // 시안 4종처럼 한 화면에 명함을 여러 장 그려도 clipPath id 가 겹치지 않게 한다 (url(#…) 에 쓸 수 있는 글자만 남김)
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const C = size;
   const B = C.bleed;
   const vb = guides ? `${-B} ${-B} ${C.w + B * 2} ${C.h + B * 2}` : `0 0 ${C.w} ${C.h}`;
@@ -83,7 +88,7 @@ export function CardSvg({ side, info, fonts, guides, selectedId, onElementPointe
         <g key={el.id} onPointerDown={onElementPointerDown ? (e) => onElementPointerDown(el, e) : undefined} style={onElementPointerDown ? { cursor: "move" } : undefined}>
           {/* 가는 선·작은 글자도 쉽게 잡히도록 투명한 손잡이 영역을 둔다 */}
           {onElementPointerDown && (() => { const b = boxOf(el, info, fonts); return b ? <rect x={b.x - 0.6} y={b.y - 0.6} width={b.w + 1.2} height={b.h + 1.2} fill="transparent" /> : null; })()}
-          <Element el={el} info={info} fonts={fonts} />
+          <Element el={el} info={info} fonts={fonts} uid={uid} />
         </g>
       ))}
       {watermark && (

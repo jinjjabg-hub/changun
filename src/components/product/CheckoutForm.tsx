@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { placeOrder, useCartLines, type OrderCustomer } from "@/lib/cart";
@@ -11,13 +11,22 @@ import { cn } from "@/lib/utils";
 
 const field = "h-11 w-full rounded-lg border-2 border-line bg-white px-3 text-sm outline-none focus:border-brand";
 
-function Row({ label, required, children, error }: { label: string; required?: boolean; children: React.ReactNode; error?: string }) {
+/** 검사하는 칸 (화면에 나오는 순서). 제출에 실패하면 이 순서로 첫 오류 칸을 찾는다 */
+const CHECKED = ["name", "phone", "email", "zip", "address", "agree"] as const;
+type Checked = (typeof CHECKED)[number];
+type Errors = Partial<Record<Checked, string>>;
+
+/** 입력칸마다 고정 id. 오류 문구는 `-error` 를 붙인 id 로 칸과 연결한다 */
+const inputId = (name: string) => `checkout-${name}`;
+const errorId = (name: string) => `checkout-${name}-error`;
+
+function Row({ name, label, required, children, error }: { name: string; label: string; required?: boolean; children: React.ReactNode; error?: string }) {
   return (
-    <label className="block">
-      <span className="mb-1 block text-sm font-semibold">{label}{required && <span className="text-danger"> *</span>}</span>
+    <div>
+      <label htmlFor={inputId(name)} className="mb-1 block text-sm font-semibold">{label}{required && <span className="text-danger"> *</span>}</label>
       {children}
-      {error && <span role="alert" className="mt-1 block text-xs text-danger">{error}</span>}
-    </label>
+      {error && <p id={errorId(name)} role="alert" className="mt-1 text-xs text-danger">{error}</p>}
+    </div>
   );
 }
 
@@ -36,9 +45,30 @@ export function CheckoutForm() {
     delivery: "parcel", fileMode: "upload-later",
   });
   const [agree, setAgree] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [errors, setErrors] = useState<Errors>({});
+  const [submitting, setSubmitting] = useState(false);
+
+  // 오류 문구와 aria 속성이 그려진 뒤에 첫 오류 칸으로 옮긴다 (제출 이벤트 안에서는 아직 그려지기 전이다)
+  useEffect(() => {
+    const first = CHECKED.find((k) => errors[k]);
+    if (!first) return;
+    const el = document.getElementById(inputId(first));
+    if (!el) return;
+    el.scrollIntoView({ block: "center" });
+    // 가운데 맞춤 스크롤은 위에서 했으니, focus() 가 브라우저마다 다른 방식으로 한 번 더 스크롤하지 않게 한다
+    el.focus({ preventScroll: true });
+  }, [errors]);
 
   if (!ready) return <div className="h-64 animate-pulse rounded-2xl bg-surface" />;
+  // 접수하면 장바구니가 바로 비워진다. 완료 화면으로 넘어가기 전까지 '빈 장바구니' 대신 접수 중임을 보여 준다.
+  // 누른 제출 버튼이 사라지므로 안내로 포커스를 옮긴다 (긴 주문서를 내려 본 모바일에서도 안내가 화면에 들어온다)
+  if (submitting) {
+    return (
+      <div ref={(el) => el?.focus()} tabIndex={-1} role="status" className="rounded-2xl bg-surface py-24 text-center outline-none">
+        <p className="text-lg font-bold">주문서를 접수하는 중…</p>
+      </div>
+    );
+  }
   if (lines.length === 0) {
     return (
       <div className="rounded-2xl border border-dashed border-line py-24 text-center">
@@ -55,7 +85,7 @@ export function CheckoutForm() {
   const set = <K extends keyof OrderCustomer>(k: K, v: OrderCustomer[K]) => setC((p) => ({ ...p, [k]: v }));
 
   const validate = () => {
-    const e: Record<string, string> = {};
+    const e: Errors = {};
     if (c.name.trim().length < 2) e.name = "이름을 2자 이상 입력해 주세요";
     if (!/^01[016789]-\d{3,4}-\d{4}$/.test(c.phone)) e.phone = "휴대폰 번호를 확인해 주세요 (예: 010-1234-5678)";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) e.email = "이메일 형식을 확인해 주세요";
@@ -71,13 +101,18 @@ export function CheckoutForm() {
     ev.preventDefault();
     const e = validate();
     setErrors(e);
-    if (Object.keys(e).length) {
-      document.querySelector<HTMLElement>("[role=alert]")?.scrollIntoView({ block: "center", behavior: "smooth" });
-      return;
-    }
+    if (Object.keys(e).length) return;
+    setSubmitting(true);
     const order = placeOrder(c, lines, { supply, vat, shipping, grand });
     router.push(`/order-complete?no=${order.no}`);
   };
+
+  /** 검사하는 칸: 고정 id + 오류 상태 + 오류 문구 연결 */
+  const bind = (k: Checked) => ({
+    id: inputId(k),
+    "aria-invalid": errors[k] ? true : undefined,
+    "aria-describedby": errors[k] ? errorId(k) : undefined,
+  });
 
   return (
     <form onSubmit={submit} noValidate className="grid gap-8 lg:grid-cols-[1fr_360px]">
@@ -85,9 +120,9 @@ export function CheckoutForm() {
         <section>
           <h2 className="mb-3 text-lg font-extrabold">1. 주문자 정보</h2>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Row label="이름" required error={errors.name}><input className={field} value={c.name} onChange={(e) => set("name", e.target.value)} autoComplete="name" /></Row>
-            <Row label="휴대폰" required error={errors.phone}><input className={field} inputMode="numeric" value={c.phone} onChange={(e) => set("phone", formatPhone(e.target.value))} placeholder="010-0000-0000" autoComplete="tel" /></Row>
-            <div className="sm:col-span-2"><Row label="이메일" required error={errors.email}><input className={field} type="email" value={c.email} onChange={(e) => set("email", e.target.value)} autoComplete="email" /></Row></div>
+            <Row name="name" label="이름" required error={errors.name}><input {...bind("name")} className={field} value={c.name} onChange={(e) => set("name", e.target.value)} autoComplete="name" /></Row>
+            <Row name="phone" label="휴대폰" required error={errors.phone}><input {...bind("phone")} className={field} inputMode="numeric" value={c.phone} onChange={(e) => set("phone", formatPhone(e.target.value))} placeholder="010-0000-0000" autoComplete="tel" /></Row>
+            <div className="sm:col-span-2"><Row name="email" label="이메일" required error={errors.email}><input {...bind("email")} className={field} type="email" value={c.email} onChange={(e) => set("email", e.target.value)} autoComplete="email" /></Row></div>
           </div>
         </section>
 
@@ -102,9 +137,9 @@ export function CheckoutForm() {
           </div>
           {c.delivery === "parcel" && (
             <div className="grid gap-4 sm:grid-cols-[140px_1fr]">
-              <Row label="우편번호" required error={errors.zip}><input className={field} inputMode="numeric" maxLength={5} value={c.zip} onChange={(e) => set("zip", e.target.value.replace(/\D/g, ""))} autoComplete="postal-code" /></Row>
-              <Row label="주소" required error={errors.address}><input className={field} value={c.address} onChange={(e) => set("address", e.target.value)} autoComplete="street-address" /></Row>
-              <div className="sm:col-span-2"><Row label="상세 주소"><input className={field} value={c.addressDetail} onChange={(e) => set("addressDetail", e.target.value)} /></Row></div>
+              <Row name="zip" label="우편번호" required error={errors.zip}><input {...bind("zip")} className={field} inputMode="numeric" maxLength={5} value={c.zip} onChange={(e) => set("zip", e.target.value.replace(/\D/g, ""))} autoComplete="postal-code" /></Row>
+              <Row name="address" label="주소" required error={errors.address}><input {...bind("address")} className={field} value={c.address} onChange={(e) => set("address", e.target.value)} autoComplete="street-address" /></Row>
+              <div className="sm:col-span-2"><Row name="addressDetail" label="상세 주소"><input id={inputId("addressDetail")} className={field} value={c.addressDetail} onChange={(e) => set("addressDetail", e.target.value)} /></Row></div>
             </div>
           )}
         </section>
@@ -118,15 +153,15 @@ export function CheckoutForm() {
               </button>
             ))}
           </div>
-          <Row label="요청사항"><textarea className={cn(field, "h-24 resize-none py-2")} value={c.memo} onChange={(e) => set("memo", e.target.value)} placeholder="제작·배송 관련 요청을 적어 주세요" /></Row>
+          <Row name="memo" label="요청사항"><textarea id={inputId("memo")} className={cn(field, "h-24 resize-none py-2")} value={c.memo} onChange={(e) => set("memo", e.target.value)} placeholder="제작·배송 관련 요청을 적어 주세요" /></Row>
         </section>
 
         <div>
           <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="mt-1 size-4 accent-[#0f5a43]" />
+            <input type="checkbox" {...bind("agree")} checked={agree} onChange={(e) => setAgree(e.target.checked)} className="mt-1 size-4 accent-[#0f5a43]" />
             <span>이 사이트는 <b>시연용 데모</b>이며 결제가 진행되지 않고 실제 제작·배송이 이루어지지 않음을 확인했어요. 입력한 정보는 이 브라우저에만 저장돼요.</span>
           </label>
-          {errors.agree && <p role="alert" className="mt-1 text-xs text-danger">{errors.agree}</p>}
+          {errors.agree && <p id={errorId("agree")} role="alert" className="mt-1 text-xs text-danger">{errors.agree}</p>}
         </div>
       </div>
 
